@@ -1,12 +1,13 @@
 import { IntelOneMono_400Regular, useFonts } from '@expo-google-fonts/intel-one-mono';
 import { router, Stack } from 'expo-router';
+import { useEffect, useState } from 'react';
 import { Pressable, StyleProp, StyleSheet, Text, TextStyle, View, ViewStyle } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { COLORS, FONT } from '@/constants/reclang';
-import { getChildId } from '@/lib/session';
+import { getChildId, loadProgress, Progress } from '@/lib/session';
 
 // This the menu button component on the Home Screen.  
-function MenuButton({ label, onPress, big }: { label: string; onPress: () => void; big: boolean }) {
+function MenuButton({ label, note, onPress, big }: { label: string; note?: string; onPress: () => void; big: boolean }) {
   let sizeStyle: StyleProp<ViewStyle> = styles.small;
   let textStyle: StyleProp<TextStyle> = styles.smallText;
   if (big) {
@@ -19,6 +20,7 @@ function MenuButton({ label, onPress, big }: { label: string; onPress: () => voi
       onPress={onPress}
       style={({ pressed }) => [styles.button, sizeStyle, pressed && styles.pressed]}>
       <Text style={[styles.buttonText, textStyle]} adjustsFontSizeToFit numberOfLines={1}>{label}</Text>
+      {!!note && <Text style={styles.note}>{note}</Text>}
     </Pressable>
   );
 }
@@ -28,6 +30,29 @@ export default function StartScreen() {
   const [fontLoaded] = useFonts({
     IntelOneMono: IntelOneMono_400Regular,
   });
+
+  const [progress, setProgress] = useState<Record<string, Progress>>({});
+
+  useEffect(() => {
+    const id = getChildId();
+    if (id) {
+      // only the labels depend on this; the test screen reports server problems itself
+      loadProgress(id)
+        .then(setProgress)
+        .catch((error) => console.error(`PROGRESS ERROR: ${error}`));
+    }
+  }, []);
+
+  function note(version: string) {
+    const item = progress[version];
+    if (!item) {
+      return '';
+    }
+    if (item.remaining_ids.length === 0) {
+      return 'Completed';
+    }
+    return `Resume: ${item.done} of ${item.total} done`;
+  }
 
   if (!fontLoaded) {
     return null;
@@ -54,9 +79,9 @@ export default function StartScreen() {
         </View>
 
         <View style={styles.buttonStack}>
-            <MenuButton big label="Image" onPress={() => startTest('real')} />
-            <MenuButton big label="Animated" onPress={() => startTest('animated')} />
-            <MenuButton big label="Animated + Text" onPress={() => startTest('animated_text')} />
+            <MenuButton big label="Image" note={note('real')} onPress={() => startTest('real')} />
+            <MenuButton big label="Animated" note={note('animated')} onPress={() => startTest('animated')} />
+            <MenuButton big label="Animated + Text" note={note('animated_text')} onPress={() => startTest('animated_text')} />
         </View>
       </SafeAreaView>
     </View>
@@ -78,4 +103,5 @@ const styles = StyleSheet.create({
   smallText: { fontSize: 40, lineHeight: 48 },
   large: { width: '100%', maxWidth: 488, height: 122 },
   largeText: { fontSize: 52, lineHeight: 62 },
+  note: { color: 'white', fontFamily: FONT, fontSize: 22, lineHeight: 28 },
 });

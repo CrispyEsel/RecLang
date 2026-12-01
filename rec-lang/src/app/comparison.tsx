@@ -5,7 +5,7 @@ import { Image, Pressable, StyleProp, StyleSheet, Text, useWindowDimensions, Vie
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { API_URL } from '@/constants/api';
 import { COLORS, FONT } from '@/constants/reclang';
-import { fetchWithTimeout, getChildId, saveSession } from '@/lib/session';
+import { fetchWithTimeout, getChildId, getShowWord, loadProgress, saveSession } from '@/lib/session';
 
 const SPEAKER_URL = `${API_URL}/image/speaker.png`;
 const PREVIEW_MS = 5000;
@@ -40,10 +40,14 @@ type TrialResult = {
   reaction_since_last_prompt_ms: number | null; // from the most recent prompt
   replays: number;
   audio_failed: boolean; // true means the child may not have heard the question
+  show_word: boolean;
+  answered_at: string;
 };
 
 export default function ComparisonScreen() {
   const { version } = useLocalSearchParams<{ version: string }>();
+  const [showWordSetting] = useState(getShowWord);
+  const wordEnabled = version === 'animated_text' || showWordSetting;
   const { width, height } = useWindowDimensions(); // updates when the screen rotates or resizes
 
   // The below states will be used to track their variables, set(variable) will setup its input
@@ -59,6 +63,10 @@ export default function ComparisonScreen() {
   const answeredTrial = useRef(-1); // stops one trial from being recorded twice
   const sessionId = useRef(`${Date.now()}-${Math.random().toString(36).slice(2, 10)}`);
   const startedAt = useRef(new Date().toISOString());
+  const childId = useRef(getChildId());
+  const roundIds = useRef<number[]>([]); // every question in this round
+  const before = useRef({ done: 0, score: 0 }); // answered in an earlier sitting
+  const [stopping, setStopping] = useState(false);
   const replays = useRef(0);
   const audioFailed = useRef(false);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -79,7 +87,19 @@ export default function ComparisonScreen() {
   useEffect(() => {
     async function loadRounds() {
       try {
-        const response = await fetchWithTimeout(`${API_URL}/tests/${version}/rounds`);
+        // Pick up an unfinished round for this child. Without an ID there is nothing to resume.
+        let ids = '';
+        if (childId.current) {
+          const progress = (await loadProgress(childId.current))[version];
+          if (progress && progress.remaining_ids.length > 0) {
+            sessionId.current = progress.session_id;
+            startedAt.current = progress.started_at;
+            roundIds.current = progress.round_trial_ids;
+            before.current = { done: progress.done, score: progress.score };
+            ids = progress.remaining_ids.join(',');
+          }
+        }
+        const response = await fetchWithTimeout(`${API_URL}/tests/${version}/rounds?ids=${ids}`);
         if (!response.ok) {
           throw new Error('Could not load rounds');
         }
@@ -96,6 +116,9 @@ export default function ComparisonScreen() {
           setStatus('no_audio');
           return;
         }
+        if (!ids) {
+          roundIds.current = data.map((round: Round) => round.id);
+        }
         setRounds(data);
         setStatus('ready');
       } catch (error) {
@@ -108,7 +131,7 @@ export default function ComparisonScreen() {
 
   // Runs each phase of a trial: preview -> prompt -> response
   useEffect(() => {
-    if (status !== 'ready') {
+    if (status !== 'ready' || stopping) {
       return;
     }
     clearTimer();
@@ -150,7 +173,7 @@ export default function ComparisonScreen() {
       clearTimer();
       stopAudio();
     };
-  }, [phase, trialIndex, status]);
+  }, [phase, trialIndex, status, stopping]);
 
   function finishTrial(answer: Answer) {
     // A second tap can arrive before the screen updates (or while the last trial is saving)
@@ -179,6 +202,8 @@ export default function ComparisonScreen() {
       reaction_since_last_prompt_ms: reactionSinceLast,
       replays: replays.current,
       audio_failed: audioFailed.current,
+      show_word: wordEnabled,
+      answered_at: new Date().toISOString(),
     });
 
     const next = trialIndex + 1;
@@ -186,6 +211,7 @@ export default function ComparisonScreen() {
       endTest();
       return;
     }
+    save(); // after every question, so stopping or closing the app loses nothing
 
     replays.current = 0;
     audioFailed.current = false;
@@ -194,26 +220,52 @@ export default function ComparisonScreen() {
     setPhase('preview');
   }
 
-  async function endTest() {
-    const all = results.current;
-    let score = 0;
-    for (const result of all) {
-      if (result.response === 'target') {
-        score += 1;
-      }
-    }
-
-    const saved = await saveSession({
+  function save() {
+    return saveSession({
       session_id: sessionId.current,
       started_at: startedAt.current,
-      participant_id: getChildId(),
+      participant_id: childId.current,
       version,
-      results: all,
+      round_trial_ids: roundIds.current,
+      results: [...results.current],
     });
+  }
+
+  async function endTest() {
+    const all = results.current;
+    const score = before.current.score + all.filter((result) => result.response === 'target').length;
+    const saved = await save();
 
     router.replace({
       pathname: '/finish',
-      params: { score: String(score), total: String(all.length), saved: saved ? 'yes' : 'no' },
+      params: {
+        score: String(score),
+        total: String(before.current.done + all.length),
+        saved: saved ? 'yes' : 'no',
+      },
+    });
+  }
+
+  // The researcher held the stop button. The question on screen is not recorded.
+  async function stopTest() {
+    if (stopping || answeredTrial.current === trialIndex) {
+      return;
+    }
+    answeredTrial.current = trialIndex; // ignore any more taps
+    setStopping(true);
+    clearTimer();
+    const saved = results.current.length > 0 ? await save() : true;
+    const done = before.current.done + results.current.length;
+
+    router.replace({
+      pathname: '/paused',
+      params: {
+        version,
+        done: String(done),
+        total: String(before.current.done + rounds.length),
+        child: childId.current,
+        saved: saved ? 'yes' : 'no',
+      },
     });
   }
 
@@ -272,7 +324,7 @@ export default function ComparisonScreen() {
   const current = rounds[trialIndex];
   const locked = phase !== 'response';
   // The word stays hidden during the preview so it doesn't give away the target early
-  const showText = version === 'animated_text' && phase !== 'preview';
+  const showText = wordEnabled && phase !== 'preview';
 
   // Side by side when the screen is wider than tall, stacked otherwise
   const isLandscape = width > height;
@@ -309,7 +361,7 @@ export default function ComparisonScreen() {
 
           <View style={styles.topRight}>
             <Text style={styles.topText}>
-              {trialIndex + 1}/{rounds.length}
+              {before.current.done + trialIndex + 1}/{before.current.done + rounds.length}
             </Text>
           </View>
         </View>
@@ -329,6 +381,16 @@ export default function ComparisonScreen() {
             onPress={() => handleTap('right')}
             style={({ pressed }) => [styles.imageBox, boxSizeStyle, pressed && !locked && styles.boxPressed]}>
             <Image key={`right-${trialIndex}`} source={{ uri: `${API_URL}${current.right}` }} style={styles.image} resizeMode="cover" />
+          </Pressable>
+        </View>
+
+        <View style={styles.bottomBar}>
+          <Pressable
+            onLongPress={stopTest}
+            delayLongPress={2000}
+            accessibilityLabel="Hold to stop the test"
+            style={({ pressed }) => [styles.stop, pressed && styles.stopPressed]}>
+            <Text style={styles.stopText}>{stopping ? 'Saving...' : 'Hold to stop'}</Text>
           </Pressable>
         </View>
       </SafeAreaView>
@@ -384,6 +446,11 @@ const styles = StyleSheet.create({
   },
   boxPressed: { borderColor: PRESS_GREEN },
   image: { width: '100%', height: '100%' },
+
+  bottomBar: { alignItems: 'center', paddingVertical: 16 },
+  stop: { borderWidth: 2, borderColor: COLORS.button, borderRadius: 10, paddingHorizontal: 32, paddingVertical: 12 },
+  stopPressed: { backgroundColor: COLORS.button },
+  stopText: { color: COLORS.text, fontFamily: FONT, fontSize: 24, lineHeight: 30, userSelect: 'none' },
 
   disabled: { opacity: 0.4 },
   message: { color: COLORS.text, fontFamily: FONT, fontSize: 32, lineHeight: 40, textAlign: 'center' },

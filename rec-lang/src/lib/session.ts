@@ -11,6 +11,33 @@ export const setChildId = (id: string) => {
   childId = id.trim();
 };
 
+// Whether the word is written on screen in "Image" and "Animated". Resets when the app restarts.
+let showWord = false;
+export const getShowWord = () => showWord;
+export const setShowWord = (value: boolean) => {
+  showWord = value;
+};
+
+export type Progress = {
+  session_id: string;
+  started_at: string;
+  round_trial_ids: number[];
+  remaining_ids: number[];
+  done: number;
+  total: number;
+  score: number;
+};
+
+// What this child has already finished, by version
+export async function loadProgress(id: string): Promise<Record<string, Progress>> {
+  await saveUnsaved(); // so answers still waiting on this iPad are counted
+  const response = await fetchWithTimeout(`${API_URL}/progress/${encodeURIComponent(id)}`);
+  if (!response.ok) {
+    throw new Error(`Server answered ${response.status}`);
+  }
+  return response.json();
+}
+
 type Session = { session_id: string } & Record<string, unknown>;
 
 // Sessions the backend hasn't confirmed yet. They are lost if the app is closed.
@@ -46,19 +73,27 @@ async function send(session: Session): Promise<boolean> {
   return false;
 }
 
-// Tries every waiting session again. Returns true when nothing is left unsaved.
-// The backend ignores a session it already has, so retrying is safe.
-export async function saveUnsaved(): Promise<boolean> {
+async function sendWaiting(): Promise<boolean> {
   for (const session of [...unsaved]) {
     if (!(await send(session))) {
       return false;
     }
-    unsaved = unsaved.filter((other) => other.session_id !== session.session_id);
+    // remove exactly what was sent; a newer copy of the same session stays in the list
+    unsaved = unsaved.filter((other) => other !== session);
   }
   return true;
 }
 
+let queue: Promise<boolean> = Promise.resolve(true);
+
+// Tries every waiting save again, one at a time. Returns true when nothing is left unsaved.
+export function saveUnsaved(): Promise<boolean> {
+  queue = queue.then(sendWaiting);
+  return queue;
+}
+
 export function saveSession(session: Session) {
-  unsaved.push(session);
+  // each copy holds all the answers so far, so it replaces an older one still waiting
+  unsaved = [...unsaved.filter((other) => other.session_id !== session.session_id), session];
   return saveUnsaved();
 }

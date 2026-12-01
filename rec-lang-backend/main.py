@@ -1,6 +1,7 @@
 import json
 import pathlib
 import random
+import threading
 from datetime import datetime, timezone
 
 from fastapi import FastAPI
@@ -86,7 +87,35 @@ class Session(BaseModel):
     session_id: str
     started_at: str
     version: str
-    participant_id: str = ""  # filled in once the app has a place to enter it
+    participant_id: str = ""
+    round_trial_ids: list[int] = []  # every question in this round, answered or not
+    results: list[dict]
+
+
+def load_sessions():
+    if not DATA_FILE.exists():
+        return []
+    with DATA_FILE.open(encoding="utf-8") as file:
+        return [json.loads(line) for line in file if line.strip()]
+
+
+def write_sessions(sessions):
+    DATA_FILE.parent.mkdir(exist_ok=True)
+    # Write a copy first, then swap it in, so a crash can't leave a half-written file
+    temporary = DATA_FILE.with_suffix(".tmp")
+    temporary.write_text("".join(json.dumps(session) + "\n" for session in sessions), encoding="utf-8")
+    temporary.replace(DATA_FILE)
+
+
+save_lock = threading.Lock()  # one save at a time
+
+
+class Session(BaseModel):
+    session_id: str
+    started_at: str
+    version: str
+    participant_id: str = ""
+    round_trial_ids: list[int] = []  # every question in this round, answered or not
     results: list[dict]
 
 
@@ -99,14 +128,20 @@ def load_sessions():
 
 # Records selected type and result (stored in sessions)
 @app.get("/tests/{version}/rounds")
-def get_rounds(version: str):
+def get_rounds(version: str, ids: str = ""):
     if version not in VERSIONS:
         return {"error": "Unknown version"}
 
     pool = [trial for trial in TRIALS if trial["version"] == version]
 
-    # Pick 5 trials in a random order
-    count = min(ROUNDS_PER_TEST, len(pool))
+    if ids:
+        # Resuming: only the questions this child hasn't answered
+        wanted = {int(number) for number in ids.split(",") if number.isdigit()}
+        pool = [trial for trial in pool if trial["id"] in wanted]
+        count = len(pool)
+    else:
+        # Pick 5 trials in a random order
+        count = min(ROUNDS_PER_TEST, len(pool))
     chosen = random.sample(pool, count)
 
     rounds = []
@@ -131,16 +166,43 @@ def get_rounds(version: str):
         })
     return rounds
 
-# Records results for finish.tsx
+# What a child has finished in each version. It sends back question numbers and a count, not the answers.
+@app.get("/progress/{participant_id}")
+def get_progress(participant_id: str):
+    existing_ids = {trial["id"] for trial in TRIALS}
+    progress = {}
+    for session in load_sessions():  # oldest first, so the newest round of a version wins
+        if session.get("participant_id", "").casefold() != participant_id.casefold():
+            continue
+        done = [result["trial_id"] for result in session["results"]]
+        round_ids = session.get("round_trial_ids") or done
+        remaining = [number for number in round_ids if number not in done and number in existing_ids]
+        progress[session["version"]] = {
+            "session_id": session["session_id"],
+            "started_at": session["started_at"],
+            "round_trial_ids": round_ids,
+            "remaining_ids": remaining,
+            "done": len(done),
+            "total": len(done) + len(remaining),
+            "score": sum(result.get("response") == "target" for result in session["results"]),
+        }
+    return progress
+
+
+# Called after every question. New answers are added to the session; stored ones are never overwritten,
+# so the app can safely send the same thing twice.
 @app.post("/sessions")
 def save_session(session: Session):
-    # The app retries failed saves, so ignore a session that is already stored
-    if any(saved["session_id"] == session.session_id for saved in load_sessions()):
-        return {"saved": True, "duplicate": True}
+    with save_lock:
+        sessions = load_sessions()
+        record = next((saved for saved in sessions if saved["session_id"] == session.session_id), None)
+        if record is None:
+            record = session.model_dump()
+            record["results"] = []
+            sessions.append(record)
 
-    record = session.model_dump()
-    record["saved_at"] = datetime.now(timezone.utc).isoformat()
-    DATA_FILE.parent.mkdir(exist_ok=True)
-    with DATA_FILE.open("a", encoding="utf-8") as file:
-        file.write(json.dumps(record) + "\n")
-    return {"saved": True, "duplicate": False}
+        stored_ids = {result["trial_id"] for result in record["results"]}
+        record["results"] += [result for result in session.results if result["trial_id"] not in stored_ids]
+        record["saved_at"] = datetime.now(timezone.utc).isoformat()
+        write_sessions(sessions)
+    return {"saved": True}

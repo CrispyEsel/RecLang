@@ -1,15 +1,17 @@
 import { router, Stack } from 'expo-router';
 import { useState } from 'react';
-import { KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { COLORS, FONT } from '@/constants/reclang';
-import { getChildId, setChildId } from '@/lib/session';
+import { getChildId, getShowWord, setChildId, setShowWord } from '@/lib/session';
 
 export default function SettingsScreen() {
   const [id, setId] = useState(getChildId());
+  const [word, setWord] = useState(getShowWord());
 
   function save() {
     setChildId(id);
+    setShowWord(word);
     router.replace('/');
   }
 
@@ -37,6 +39,17 @@ export default function SettingsScreen() {
               <Text style={styles.hint}>Use a code, not the child&apos;s name.</Text>
             </View>
 
+            <View style={styles.switchRow}>
+              <Text style={styles.label}>Show the word</Text>
+              <Switch
+                value={word}
+                onValueChange={setWord}
+                accessibilityLabel="Show the word"
+                trackColor={{ false: '#6B7280', true: COLORS.button }}
+                thumbColor="white"
+              />
+            </View>
+
             <Pressable onPress={save} style={[styles.button, styles.primary]}>
               <Text style={styles.buttonText}>Save</Text>
             </Pressable>
@@ -58,6 +71,7 @@ const styles = StyleSheet.create({
   field: { width: '100%', maxWidth: 488, gap: 8 },
   label: { color: COLORS.text, fontFamily: FONT, fontSize: 32, lineHeight: 40 },
   input: { height: 80, borderRadius: 10, paddingHorizontal: 20, backgroundColor: 'white', color: COLORS.background, fontFamily: FONT, fontSize: 36 },
+  switchRow: { width: '100%', maxWidth: 488, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   hint: { color: COLORS.text, fontFamily: FONT, fontSize: 18, lineHeight: 24 },
   button: { width: '100%', maxWidth: 488, height: 88, borderRadius: 10, alignItems: 'center', justifyContent: 'center' },
   primary: { backgroundColor: COLORS.button },
