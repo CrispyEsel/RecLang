@@ -2,8 +2,8 @@ import { IntelOneMono_400Regular, useFonts } from '@expo-google-fonts/intel-one-
 import { router, Stack } from 'expo-router';
 import { Pressable, StyleProp, StyleSheet, Text, TextStyle, View, ViewStyle } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { API_URL } from '@/constants/api';
 import { COLORS, FONT } from '@/constants/reclang';
+import { getChildId } from '@/lib/session';
 
 // This the menu button component on the Home Screen.  
 function MenuButton({ label, onPress, big }: { label: string; onPress: () => void; big: boolean }) {
@@ -33,27 +33,18 @@ export default function StartScreen() {
     return null;
   }
 
-  async function startTest(version: string) {
-    try {
-      const response = await fetch(`${API_URL}/`, { method: 'GET' });
-      if (!response.ok) {
-        throw new Error(`Server answered ${response.status}`);
-      }
-    } catch (error) {
-      console.error(`BACKEND ERROR: ${error}`);
-      // show your error message here instead of leaving
-      return;
-    }
+  // The test screen shows its own error if the backend can't be reached
+  function startTest(version: string) {
     router.replace({ pathname: '/comparison', params: { version } });
   }
-
 
   return (
     <View style={styles.container}>
       <Stack.Screen options={{ headerShown: false }} />
       <SafeAreaView style={styles.safeArea}>
         <View style={styles.topBar}>
-          <MenuButton big={false} label="Settings" onPress={() => console.log('Settings clicked')} />
+          <Text style={styles.childId}>Child ID: {getChildId() || 'not set'}</Text>
+          <MenuButton big={false} label="Settings" onPress={() => router.replace('/settings')} />
         </View>
 
         <View style={styles.heroSection}>
@@ -75,7 +66,8 @@ export default function StartScreen() {
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: COLORS.background },
   safeArea: { flex: 1, paddingHorizontal: 24, alignItems: 'center' },
-  topBar: { alignSelf: 'stretch', alignItems: 'flex-end', paddingTop: 16 },
+  topBar: { alignSelf: 'stretch', flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12, paddingTop: 16 },
+  childId: { flexShrink: 1, color: COLORS.text, fontFamily: FONT, fontSize: 24, lineHeight: 32 },
   heroSection: { flex: 1, alignSelf: 'stretch', alignItems: 'center', justifyContent: 'center' },
   title: { color: COLORS.text, fontFamily: FONT, fontSize: 104, lineHeight: 120, textAlign: 'center' },
   buttonStack: { alignSelf: 'stretch', alignItems: 'center', gap: 50, paddingBottom: 40 },
