@@ -4,13 +4,12 @@ import { Image, Pressable, StyleProp, StyleSheet, Text, useWindowDimensions, Vie
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { API_URL } from '@/constants/api';
 import { COLORS, FONT } from '@/constants/reclang';
+import { fetchWithTimeout, getChildId, saveSession } from '@/lib/session';
 
 const SPEAKER_URL = `${API_URL}/image/speaker.png`;
 const PREVIEW_MS = 5000;
 const PROMPT_MS = 2000;
 const RESPONSE_MS = 5000;
-const SAVE_ATTEMPTS = 3;
-const SAVE_TIMEOUT_MS = 4000;
 
 const PRESS_GREEN = '#34C759';
 
@@ -40,32 +39,6 @@ type TrialResult = {
   replays: number;
 };
 
-// Sends the session to the backend, retrying if the network drops.
-// The session id lets the backend ignore a retry of something it already saved.
-async function saveSession(body: object): Promise<boolean> {
-  for (let attempt = 1; attempt <= SAVE_ATTEMPTS; attempt++) {
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), SAVE_TIMEOUT_MS);
-    try {
-      const response = await fetch(`${API_URL}/sessions`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(body),
-        signal: controller.signal,
-      });
-      if (!response.ok) {
-        throw new Error(`Server answered ${response.status}`);
-      }
-      return true;
-    } catch (error) {
-      console.error(`SAVE ERROR (attempt ${attempt}): ${error}`);
-    } finally {
-      clearTimeout(timeout);
-    }
-  }
-  return false;
-}
-
 export default function ComparisonScreen() {
   const { version } = useLocalSearchParams<{ version: string }>();
   const { width, height } = useWindowDimensions(); // updates when the screen rotates or resizes
@@ -75,6 +48,7 @@ export default function ComparisonScreen() {
   const [status, setStatus] = useState<Status>('loading');
   const [trialIndex, setTrialIndex] = useState(0);
   const [phase, setPhase] = useState<Phase>('preview');
+  const [loadAttempt, setLoadAttempt] = useState(0); // changing this loads the rounds again
 
   const results = useRef<TrialResult[]>([]);
   const responseStart = useRef(0); // latest prompt
@@ -96,7 +70,7 @@ export default function ComparisonScreen() {
   useEffect(() => {
     async function loadRounds() {
       try {
-        const response = await fetch(`${API_URL}/tests/${version}/rounds`, { method: 'GET' });
+        const response = await fetchWithTimeout(`${API_URL}/tests/${version}/rounds`);
         if (!response.ok) {
           throw new Error('Could not load rounds');
         }
@@ -116,7 +90,7 @@ export default function ComparisonScreen() {
       }
     }
     loadRounds();
-  }, [version]);
+  }, [version, loadAttempt]);
 
   // Runs each phase of a trial: preview -> prompt -> response
   useEffect(() => {
@@ -195,17 +169,17 @@ export default function ComparisonScreen() {
       }
     }
 
-    // TODO: warn the researcher on screen if this returns false
-    await saveSession({
+    const saved = await saveSession({
       session_id: sessionId.current,
       started_at: startedAt.current,
+      participant_id: getChildId(),
       version,
       results: all,
     });
 
     router.replace({
       pathname: '/finish',
-      params: { score: String(score), total: String(all.length) },
+      params: { score: String(score), total: String(all.length), saved: saved ? 'yes' : 'no' },
     });
   }
 
@@ -235,7 +209,28 @@ export default function ComparisonScreen() {
     return (
       <View style={[styles.container, styles.center]}>
         <Stack.Screen options={{ headerShown: false }} />
-        <Text style={styles.message}>{status}</Text>
+        {status === 'loading' && <Text style={styles.message}>Loading...</Text>}
+        {status !== 'loading' && (
+          <>
+            <Text style={styles.errorTitle}>Can&apos;t load the test</Text>
+            <Text style={styles.message}>
+              {status === 'empty'
+                ? 'This version has no questions yet.'
+                : 'Check that the server is running and the iPad is on the same Wi-Fi.'}
+            </Text>
+            <Pressable
+              onPress={() => {
+                setStatus('loading');
+                setLoadAttempt(loadAttempt + 1);
+              }}
+              style={[styles.errorButton, styles.errorPrimary]}>
+              <Text style={styles.errorButtonText}>Try again</Text>
+            </Pressable>
+            <Pressable onPress={() => router.replace('/')} style={[styles.errorButton, styles.errorOutline]}>
+              <Text style={styles.errorButtonText}>Back to home</Text>
+            </Pressable>
+          </>
+        )}
       </View>
     );
   }
@@ -309,7 +304,12 @@ export default function ComparisonScreen() {
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: COLORS.background },
-  center: { alignItems: 'center', justifyContent: 'center' },
+  center: { alignItems: 'center', justifyContent: 'center', gap: 24, padding: 24 },
+  errorTitle: { color: COLORS.text, fontFamily: FONT, fontSize: 48, lineHeight: 58, textAlign: 'center' },
+  errorButton: { width: '100%', maxWidth: 488, height: 88, borderRadius: 10, alignItems: 'center', justifyContent: 'center' },
+  errorPrimary: { backgroundColor: COLORS.button },
+  errorOutline: { borderWidth: 2, borderColor: COLORS.button },
+  errorButtonText: { color: 'white', fontFamily: FONT, fontSize: 36, lineHeight: 44 },
   safeArea: { flex: 1, paddingHorizontal: 24 },
 
   // Top bar: speaker on the left, "Find:" centered, trial counter on the right
