@@ -2,3 +2,6 @@
 /rec-lang-backend/.venv/
 /rec-lang-backend/data/
 __pycache__/
+
+/rec-lang-backend/.env
+/rec-lang-backend/audio/

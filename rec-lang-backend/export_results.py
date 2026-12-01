@@ -10,7 +10,7 @@ from main import load_sessions
 OUTPUT = pathlib.Path(__file__).parent / "data" / "results.csv"
 SESSION_COLUMNS = ["session_id", "participant_id", "version", "started_at", "saved_at"]
 TRIAL_COLUMNS = ["trial_id", "word", "category", "target_side", "response",
-                 "reaction_ms", "reaction_since_last_prompt_ms", "replays"]
+                 "reaction_ms", "reaction_since_last_prompt_ms", "replays", "audio_failed"]
 
 sessions = load_sessions()
 if not sessions:

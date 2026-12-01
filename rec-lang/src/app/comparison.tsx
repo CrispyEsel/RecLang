@@ -1,3 +1,4 @@
+import { createAudioPlayer, setAudioModeAsync } from 'expo-audio';
 import { router, Stack, useLocalSearchParams } from 'expo-router';
 import { useEffect, useRef, useState } from 'react';
 import { Image, Pressable, StyleProp, StyleSheet, Text, useWindowDimensions, View, ViewStyle } from 'react-native';
@@ -8,7 +9,7 @@ import { fetchWithTimeout, getChildId, saveSession } from '@/lib/session';
 
 const SPEAKER_URL = `${API_URL}/image/speaker.png`;
 const PREVIEW_MS = 5000;
-const PROMPT_MS = 2000;
+const AUDIO_LIMIT_MS = 8000; // gives up if a recording never finishes
 const RESPONSE_MS = 5000;
 
 const PRESS_GREEN = '#34C759';
@@ -19,13 +20,14 @@ type Round = {
   word: string;
   category: string;
   prompt: string;
+  audio: string | null;
   left: string;
   right: string;
   correct: string; // this will be 'left' or 'right', decided on backend
 };
 
 type Phase = 'preview' | 'prompt' | 'response';
-type Status = 'loading' | 'ready' | 'empty' | 'error';
+type Status = 'loading' | 'ready' | 'empty' | 'error' | 'no_audio';
 type Answer = 'target' | 'distractor' | 'none';
 
 type TrialResult = {
@@ -37,6 +39,7 @@ type TrialResult = {
   reaction_ms: number | null; // from the first time the child could answer, replays included
   reaction_since_last_prompt_ms: number | null; // from the most recent prompt
   replays: number;
+  audio_failed: boolean; // true means the child may not have heard the question
 };
 
 export default function ComparisonScreen() {
@@ -57,6 +60,7 @@ export default function ComparisonScreen() {
   const sessionId = useRef(`${Date.now()}-${Math.random().toString(36).slice(2, 10)}`);
   const startedAt = useRef(new Date().toISOString());
   const replays = useRef(0);
+  const audioFailed = useRef(false);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   function clearTimer() {
@@ -65,6 +69,11 @@ export default function ComparisonScreen() {
       timer.current = null;
     }
   }
+
+  // Play the question even if the iPad is set to silent
+  useEffect(() => {
+    setAudioModeAsync({ playsInSilentMode: true }).catch((error) => console.error(`AUDIO ERROR: ${error}`));
+  }, []);
 
   // Get the list of rounds from the backend when the screen opens
   useEffect(() => {
@@ -80,6 +89,11 @@ export default function ComparisonScreen() {
         }
         if (data.length === 0) {
           setStatus('empty');
+          return;
+        }
+        // Don't start a test that would have silent questions
+        if (data.some((round: Round) => !round.audio)) {
+          setStatus('no_audio');
           return;
         }
         setRounds(data);
@@ -103,10 +117,25 @@ export default function ComparisonScreen() {
       timer.current = setTimeout(() => setPhase('prompt'), PREVIEW_MS);
     }
 
+    // Say the question; taps only start counting when the recording ends
+    let stopAudio = () => {};
     if (phase === 'prompt') {
-      // Placeholder until audio is added: wait a fixed time, then open the response window
-      console.log(`PROMPT: ${rounds[trialIndex].prompt}`);
-      timer.current = setTimeout(() => setPhase('response'), PROMPT_MS);
+      const player = createAudioPlayer(`${API_URL}${rounds[trialIndex].audio}`);
+      const subscription = player.addListener('playbackStatusUpdate', (playback) => {
+        if (playback.didJustFinish) {
+          setPhase('response');
+        }
+      });
+      stopAudio = () => {
+        subscription.remove();
+        player.remove();
+      };
+      timer.current = setTimeout(() => {
+        console.error(`AUDIO ERROR: could not play "${rounds[trialIndex].prompt}"`);
+        audioFailed.current = true;
+        setPhase('response');
+      }, AUDIO_LIMIT_MS);
+      player.play();
     }
 
     if (phase === 'response') {
@@ -117,7 +146,10 @@ export default function ComparisonScreen() {
       timer.current = setTimeout(() => finishTrial('none'), RESPONSE_MS);
     }
 
-    return () => clearTimer();
+    return () => {
+      clearTimer();
+      stopAudio();
+    };
   }, [phase, trialIndex, status]);
 
   function finishTrial(answer: Answer) {
@@ -146,6 +178,7 @@ export default function ComparisonScreen() {
       reaction_ms: reaction,
       reaction_since_last_prompt_ms: reactionSinceLast,
       replays: replays.current,
+      audio_failed: audioFailed.current,
     });
 
     const next = trialIndex + 1;
@@ -155,6 +188,7 @@ export default function ComparisonScreen() {
     }
 
     replays.current = 0;
+    audioFailed.current = false;
     firstResponseStart.current = null;
     setTrialIndex(next);
     setPhase('preview');
@@ -195,7 +229,7 @@ export default function ComparisonScreen() {
     finishTrial(answer);
   }
 
-  // Replays the question (for now just reruns the prompt timer); response window restarts after
+  // Plays the question again; the response window restarts when it ends
   function handleReplay() {
     if (phase !== 'response' || answeredTrial.current === trialIndex) {
       return;
@@ -214,9 +248,9 @@ export default function ComparisonScreen() {
           <>
             <Text style={styles.errorTitle}>Can&apos;t load the test</Text>
             <Text style={styles.message}>
-              {status === 'empty'
-                ? 'This version has no questions yet.'
-                : 'Check that the server is running and the iPad is on the same Wi-Fi.'}
+              {status === 'empty' && 'This version has no questions yet.'}
+              {status === 'error' && 'Check that the server is running and the iPad is on the same Wi-Fi.'}
+              {status === 'no_audio' && 'Question audio is missing. Run generate_audio.py on the server.'}
             </Text>
             <Pressable
               onPress={() => {

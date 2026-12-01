@@ -6,6 +6,7 @@
     "@expo-google-fonts/intel-one-mono": "^0.4.0",
     "@expo/ui": "~57.0.21",
     "expo": "~57.0.26",
+    "expo-audio": "~57.0.5",
     "expo-constants": "~57.0.20",
     "expo-device": "~57.0.2",
     "expo-font": "~57.0.4",

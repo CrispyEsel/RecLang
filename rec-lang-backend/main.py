@@ -8,6 +8,8 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
+from tts import AUDIO_DIR, audio_file
+
 """
 main.py file for RecLang backend. This backend is responsible for these following functions: storing the user's setting for the
 mode of the language game, randomly choosing two images/cartoons/GIFs, calling ElevenLabs TTS for announcing the chosen word, 
@@ -17,6 +19,8 @@ getting the button that the person presses, comparing it with the word announced
 app = FastAPI()
 IMAGES_DIR = pathlib.Path(__file__).parent / "image"
 app.mount("/image", StaticFiles(directory=IMAGES_DIR), name="images")
+AUDIO_DIR.mkdir(exist_ok=True)
+app.mount("/audio", StaticFiles(directory=AUDIO_DIR), name="audio")
 
 # Allows for multiple ports to access the backend, including the frontend port (8000) and the backend port (8001)
 app.add_middleware(
@@ -112,12 +116,15 @@ def get_rounds(version: str):
         else:
             left, right, correct = trial["distractor"], trial["target"], "right"
 
+        recording = audio_file(trial["prompt"])
         rounds.append({
             "id": trial["id"],
             "version": trial["version"],
             "word": trial["word"],
             "category": trial["category"],
             "prompt": trial["prompt"],
+            # None until generate_audio.py has made the recording
+            "audio": f"/audio/{recording.name}" if recording.exists() else None,
             "left": left,
             "right": right,
             "correct": correct,
