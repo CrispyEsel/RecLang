@@ -1,2 +1,4 @@
 /rec-lang/node_modules/
 /rec-lang-backend/.venv/
+/rec-lang-backend/data/
+__pycache__/

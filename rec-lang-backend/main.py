@@ -1,9 +1,12 @@
+import json
 import pathlib
 import random
+from datetime import datetime, timezone
 
 from fastapi import FastAPI
 from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.cors import CORSMiddleware
+from pydantic import BaseModel
 
 """
 main.py file for RecLang backend. This backend is responsible for these following functions: storing the user's setting for the
@@ -70,7 +73,25 @@ TRIALS = [
      "target": "/image/regular/cat.jpg", "distractor": "/image/regular/dog.jpg"},
 ]
 
-SESSIONS = []
+# One line of JSON per finished session. This is participant data: it is gitignored
+# and deliberately NOT inside the public /image folder.
+DATA_FILE = pathlib.Path(__file__).parent / "data" / "sessions.jsonl"
+
+
+class Session(BaseModel):
+    session_id: str
+    started_at: str
+    version: str
+    participant_id: str = ""  # filled in once the app has a place to enter it
+    results: list[dict]
+
+
+def load_sessions():
+    if not DATA_FILE.exists():
+        return []
+    with DATA_FILE.open(encoding="utf-8") as file:
+        return [json.loads(line) for line in file if line.strip()]
+
 
 # Records selected type and result (stored in sessions)
 @app.get("/tests/{version}/rounds")
@@ -105,6 +126,14 @@ def get_rounds(version: str):
 
 # Records results for finish.tsx
 @app.post("/sessions")
-def save_session(result: dict):
-    SESSIONS.append(result)
-    return {"saved": True, "count": len(SESSIONS)}
+def save_session(session: Session):
+    # The app retries failed saves, so ignore a session that is already stored
+    if any(saved["session_id"] == session.session_id for saved in load_sessions()):
+        return {"saved": True, "duplicate": True}
+
+    record = session.model_dump()
+    record["saved_at"] = datetime.now(timezone.utc).isoformat()
+    DATA_FILE.parent.mkdir(exist_ok=True)
+    with DATA_FILE.open("a", encoding="utf-8") as file:
+        file.write(json.dumps(record) + "\n")
+    return {"saved": True, "duplicate": False}

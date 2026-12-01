@@ -1,14 +1,16 @@
 import { router, Stack, useLocalSearchParams } from 'expo-router';
 import { useEffect, useRef, useState } from 'react';
-import { Image, Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import { Image, Pressable, StyleProp, StyleSheet, Text, useWindowDimensions, View, ViewStyle } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { API_URL } from '@/constants/api';
 import { COLORS, FONT } from '@/constants/reclang';
 
-const API_URL = 'http://127.0.0.1:8000';
 const SPEAKER_URL = `${API_URL}/image/speaker.png`;
 const PREVIEW_MS = 5000;
 const PROMPT_MS = 2000;
 const RESPONSE_MS = 5000;
+const SAVE_ATTEMPTS = 3;
+const SAVE_TIMEOUT_MS = 4000;
 
 const PRESS_GREEN = '#34C759';
 
@@ -33,9 +35,36 @@ type TrialResult = {
   category: string;
   target_side: string;
   response: Answer;
-  reaction_ms: number | null;
+  reaction_ms: number | null; // from the first time the child could answer, replays included
+  reaction_since_last_prompt_ms: number | null; // from the most recent prompt
   replays: number;
 };
+
+// Sends the session to the backend, retrying if the network drops.
+// The session id lets the backend ignore a retry of something it already saved.
+async function saveSession(body: object): Promise<boolean> {
+  for (let attempt = 1; attempt <= SAVE_ATTEMPTS; attempt++) {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), SAVE_TIMEOUT_MS);
+    try {
+      const response = await fetch(`${API_URL}/sessions`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+        signal: controller.signal,
+      });
+      if (!response.ok) {
+        throw new Error(`Server answered ${response.status}`);
+      }
+      return true;
+    } catch (error) {
+      console.error(`SAVE ERROR (attempt ${attempt}): ${error}`);
+    } finally {
+      clearTimeout(timeout);
+    }
+  }
+  return false;
+}
 
 export default function ComparisonScreen() {
   const { version } = useLocalSearchParams<{ version: string }>();
@@ -48,7 +77,11 @@ export default function ComparisonScreen() {
   const [phase, setPhase] = useState<Phase>('preview');
 
   const results = useRef<TrialResult[]>([]);
-  const responseStart = useRef(0);
+  const responseStart = useRef(0); // latest prompt
+  const firstResponseStart = useRef<number | null>(null); // first prompt of this trial
+  const answeredTrial = useRef(-1); // stops one trial from being recorded twice
+  const sessionId = useRef(`${Date.now()}-${Math.random().toString(36).slice(2, 10)}`);
+  const startedAt = useRef(new Date().toISOString());
   const replays = useRef(0);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -104,6 +137,9 @@ export default function ComparisonScreen() {
 
     if (phase === 'response') {
       responseStart.current = Date.now();
+      if (firstResponseStart.current === null) {
+        firstResponseStart.current = responseStart.current;
+      }
       timer.current = setTimeout(() => finishTrial('none'), RESPONSE_MS);
     }
 
@@ -111,12 +147,20 @@ export default function ComparisonScreen() {
   }, [phase, trialIndex, status]);
 
   function finishTrial(answer: Answer) {
+    // A second tap can arrive before the screen updates (or while the last trial is saving)
+    if (answeredTrial.current === trialIndex) {
+      return;
+    }
+    answeredTrial.current = trialIndex;
     clearTimer();
 
     const current = rounds[trialIndex];
     let reaction: number | null = null;
+    let reactionSinceLast: number | null = null;
     if (answer !== 'none') {
-      reaction = Date.now() - responseStart.current;
+      const now = Date.now();
+      reaction = now - (firstResponseStart.current ?? responseStart.current);
+      reactionSinceLast = now - responseStart.current;
     }
 
     results.current.push({
@@ -126,6 +170,7 @@ export default function ComparisonScreen() {
       target_side: current.correct,
       response: answer,
       reaction_ms: reaction,
+      reaction_since_last_prompt_ms: reactionSinceLast,
       replays: replays.current,
     });
 
@@ -136,6 +181,7 @@ export default function ComparisonScreen() {
     }
 
     replays.current = 0;
+    firstResponseStart.current = null;
     setTrialIndex(next);
     setPhase('preview');
   }
@@ -149,15 +195,13 @@ export default function ComparisonScreen() {
       }
     }
 
-    try {
-      await fetch(`${API_URL}/sessions`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ version, results: all }),
-      });
-    } catch (error) {
-      console.error(`SAVE ERROR: ${error}`);
-    }
+    // TODO: warn the researcher on screen if this returns false
+    await saveSession({
+      session_id: sessionId.current,
+      started_at: startedAt.current,
+      version,
+      results: all,
+    });
 
     router.replace({
       pathname: '/finish',
@@ -179,7 +223,7 @@ export default function ComparisonScreen() {
 
   // Replays the question (for now just reruns the prompt timer); response window restarts after
   function handleReplay() {
-    if (phase !== 'response') {
+    if (phase !== 'response' || answeredTrial.current === trialIndex) {
       return;
     }
     replays.current += 1;
@@ -198,12 +242,13 @@ export default function ComparisonScreen() {
 
   const current = rounds[trialIndex];
   const locked = phase !== 'response';
-  const showText = version === 'animated_text';
+  // The word stays hidden during the preview so it doesn't give away the target early
+  const showText = version === 'animated_text' && phase !== 'preview';
 
   // Side by side when the screen is wider than tall, stacked otherwise
   const isLandscape = width > height;
-  let layoutStyle = styles.imageColumn;
-  let boxSizeStyle = styles.boxStacked;
+  let layoutStyle: StyleProp<ViewStyle> = styles.imageColumn;
+  let boxSizeStyle: StyleProp<ViewStyle> = styles.boxStacked;
   if (isLandscape) {
     layoutStyle = styles.imageRow;
     boxSizeStyle = styles.boxSideBySide;

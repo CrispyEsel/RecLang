@@ -1,13 +1,14 @@
 import { IntelOneMono_400Regular, useFonts } from '@expo-google-fonts/intel-one-mono';
 import { router, Stack } from 'expo-router';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleProp, StyleSheet, Text, TextStyle, View, ViewStyle } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { API_URL } from '@/constants/api';
 import { COLORS, FONT } from '@/constants/reclang';
 
 // This the menu button component on the Home Screen.  
 function MenuButton({ label, onPress, big }: { label: string; onPress: () => void; big: boolean }) {
-  let sizeStyle = styles.small;
-  let textStyle = styles.smallText;
+  let sizeStyle: StyleProp<ViewStyle> = styles.small;
+  let textStyle: StyleProp<TextStyle> = styles.smallText;
   if (big) {
     sizeStyle = styles.large;
     textStyle = styles.largeText;
@@ -34,7 +35,7 @@ export default function StartScreen() {
 
   async function startTest(version: string) {
     try {
-      const response = await fetch('http://127.0.0.1:8000/', { method: 'GET' });
+      const response = await fetch(`${API_URL}/`, { method: 'GET' });
       if (!response.ok) {
         throw new Error(`Server answered ${response.status}`);
       }
