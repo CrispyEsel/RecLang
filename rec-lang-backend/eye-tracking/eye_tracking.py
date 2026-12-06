@@ -41,11 +41,7 @@ def create_face_landmarker(model_path: Path) -> Any:
     return FaceLandmarker.create_from_options(options)
 
 
-def get_irises(
-    image: np.ndarray,
-    landmarker: Any,
-    timestamp_ms: int,
-) -> list[tuple[int, int]]:
+def get_irises(image: np.ndarray, landmarker: Any, timestamp_ms: int) -> list[tuple[int, int]]:
     """Return the pixel coordinates of detected iris centers in a BGR image."""
     if image is None or image.ndim != 3 or image.shape[2] != 3 or image.size == 0:
         raise ValueError("image must be a non-empty BGR image with three channels.")
@@ -79,9 +75,16 @@ def run_camera(model_path: Path, camera_index: int = 0) -> None:
 
                 timestamp_ms = max(time.monotonic_ns() // 1_000_000, last_timestamp_ms + 1)
                 last_timestamp_ms = timestamp_ms
-                for x, y in get_irises(frame, landmarker, timestamp_ms):
+                irises = get_irises(frame, landmarker, timestamp_ms)
+                for x, y in irises:
                     cv2.circle(frame, (x, y), 2, (0, 255, 0), -1)
-
+                if len(irises) == 2: # drawing nose point if two irises are detected.
+                    nose_point = (
+                        (irises[0][0] + irises[1][0]) // 2, 
+                        (irises[0][1] + irises[1][1]) // 2
+                    )
+                    cv2.circle(frame, nose_point, 2, (255, 0, 0), -1)
+                    
                 cv2.imshow("Iris tracking", frame)
                 if cv2.waitKey(1) & 0xFF == ord("q"):
                     break
@@ -91,12 +94,5 @@ def run_camera(model_path: Path, camera_index: int = 0) -> None:
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description="Track irises with MediaPipe.")
-    parser.add_argument(
-        "--model",
-        type=Path,
-        required=True,
-        help="Path to the local face_landmarker.task model file.",
-    )
-    arguments = parser.parse_args()
-    run_camera(arguments.model)
+    MODEL_PATH = Path("eye-tracking/face_landmarker.task")
+    run_camera(MODEL_PATH)

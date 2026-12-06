@@ -1,2 +1,4 @@
 fastapi
 uvicorn
+mediapipe
+opencv-contrib-python
