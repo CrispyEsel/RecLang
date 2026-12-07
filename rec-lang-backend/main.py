@@ -13,8 +13,8 @@ from tts import AUDIO_DIR, audio_file
 
 """
 main.py file for RecLang backend. This backend is responsible for these following functions: storing the user's setting for the
-mode of the language game, randomly choosing two images/cartoons/GIFs, calling ElevenLabs TTS for announcing the chosen word, 
-getting the button that the person presses, comparing it with the word announced, and storing the score. 
+mode of the language game, randomly choosing two images/cartoons/GIFs, calling ElevenLabs TTS for announcing the chosen word,
+getting the button that the person presses, comparing it with the word announced, and storing the score.
 """
 
 app = FastAPI()
@@ -37,46 +37,107 @@ async def say_hello():
     return {"message" : "Hello, World!"}
 
 VERSIONS = {"real", "animated", "animated_text"}
-ROUNDS_PER_TEST = 5
 
-# cat and dog used until we have actual replacements
-TRIALS = [
-    # Real
-    {"id": 1, "version": "real", "word": "cat", "category": "noun", "prompt": "Where is the cat?",
-     "target": "/image/regular/cat.jpg", "distractor": "/image/regular/dog.jpg"},
-    {"id": 2, "version": "real", "word": "dog", "category": "noun", "prompt": "Where is the dog?",
-     "target": "/image/regular/dog.jpg", "distractor": "/image/regular/cat.jpg"},
-    {"id": 3, "version": "real", "word": "cat", "category": "noun", "prompt": "Where is the cat?",
-     "target": "/image/regular/cat.jpg", "distractor": "/image/regular/dog.jpg"},
-    {"id": 4, "version": "real", "word": "dog", "category": "noun", "prompt": "Where is the dog?",
-     "target": "/image/regular/dog.jpg", "distractor": "/image/regular/cat.jpg"},
-    {"id": 5, "version": "real", "word": "cat", "category": "noun", "prompt": "Where is the cat?",
-     "target": "/image/regular/cat.jpg", "distractor": "/image/regular/dog.jpg"},
+# A test is 4 questions: one noun, one verb, one adjective and one preposition, in a random order.
+CATEGORIES = ["noun", "verb", "adjective", "preposition"]
 
-    # Animated
-    {"id": 6, "version": "animated", "word": "cat", "category": "noun", "prompt": "Where is the cat?",
-     "target": "/image/regular/cat.jpg", "distractor": "/image/regular/dog.jpg"},
-    {"id": 7, "version": "animated", "word": "dog", "category": "noun", "prompt": "Where is the dog?",
-     "target": "/image/regular/dog.jpg", "distractor": "/image/regular/cat.jpg"},
-    {"id": 8, "version": "animated", "word": "cat", "category": "noun", "prompt": "Where is the cat?",
-     "target": "/image/regular/cat.jpg", "distractor": "/image/regular/dog.jpg"},
-    {"id": 9, "version": "animated", "word": "dog", "category": "noun", "prompt": "Where is the dog?",
-     "target": "/image/regular/dog.jpg", "distractor": "/image/regular/cat.jpg"},
-    {"id": 10, "version": "animated", "word": "cat", "category": "noun", "prompt": "Where is the cat?",
-     "target": "/image/regular/cat.jpg", "distractor": "/image/regular/dog.jpg"},
+IMAGE_FOLDER = "regular"
+IMAGE_EXTENSION = "jpg"
+# Shown for any image that isn't in the folder yet (and for the animated lists until their images exist)
+PLACEHOLDER_TARGET = "/image/regular/cat.jpg"
+PLACEHOLDER_DISTRACTOR = "/image/regular/dog.jpg"
 
-    # Animted + Text
-    {"id": 11, "version": "animated_text", "word": "cat", "category": "noun", "prompt": "Where is the cat?",
-     "target": "/image/regular/cat.jpg", "distractor": "/image/regular/dog.jpg"},
-    {"id": 12, "version": "animated_text", "word": "dog", "category": "noun", "prompt": "Where is the dog?",
-     "target": "/image/regular/dog.jpg", "distractor": "/image/regular/cat.jpg"},
-    {"id": 13, "version": "animated_text", "word": "cat", "category": "noun", "prompt": "Where is the cat?",
-     "target": "/image/regular/cat.jpg", "distractor": "/image/regular/dog.jpg"},
-    {"id": 14, "version": "animated_text", "word": "dog", "category": "noun", "prompt": "Where is the dog?",
-     "target": "/image/regular/dog.jpg", "distractor": "/image/regular/cat.jpg"},
-    {"id": 15, "version": "animated_text", "word": "cat", "category": "noun", "prompt": "Where is the cat?",
-     "target": "/image/regular/cat.jpg", "distractor": "/image/regular/dog.jpg"},
-]
+# Each matchup is two words. Which one is asked for, and which side it is on, is chosen at random every time.
+LISTS = {
+    "real": [
+        ("banana", "bread", "noun"),
+        ("shoe", "sock", "noun"),
+        ("comb", "brush", "noun"),
+        ("hammer", "shovel", "noun"),
+        ("swim", "splash", "verb"),
+        ("hug", "tickle", "verb"),
+        ("pour", "stir", "verb"),
+        ("clean", "dirty", "adjective"),
+        ("blue", "red", "adjective"),
+        ("sad", "happy", "adjective"),
+        ("in", "out", "preposition"),
+        ("ahead of", "behind", "preposition"),
+    ],
+    "animated": [
+        ("carrot", "cracker", "noun"),
+        ("shirt", "pant", "noun"),
+        ("dish", "glass", "noun"),
+        ("bincolors", "microscope", "noun"),
+        ("jump", "kick", "verb"),
+        ("eat", "drink", "verb"),
+        ("squeeze", "stretch", "verb"),
+        ("full", "empty", "adjective"),
+        ("big", "little", "adjective"),
+        ("long", "short", "adjective"),
+        ("below", "above", "preposition"),
+        ("toward", "away from", "preposition"),
+    ],
+    "animated_text": [
+        ("peas", "pizza", "noun"),
+        ("coat", "hat", "noun"),
+        ("clock", "picture", "noun"),
+        ("circle", "triangle", "noun"),
+        ("write", "erase", "verb"),
+        ("bite", "blow", "verb"),
+        ("cut", "decorate", "verb"),
+        ("wet", "dry", "adjective"),
+        ("many", "few", "adjective"),
+        ("same", "different", "adjective"),
+        ("over", "under", "preposition"),
+        ("beside", "between", "preposition"),
+    ],
+}
+
+# What the verbs are called in "Which one is ...?"
+ING_FORMS = {
+    "swim": "swimming", "splash": "splashing", "hug": "hugging", "tickle": "tickling",
+    "pour": "pouring", "stir": "stirring", "jump": "jumping", "kick": "kicking",
+    "eat": "eating", "drink": "drinking", "squeeze": "squeezing", "stretch": "stretching",
+    "write": "writing", "erase": "erasing", "bite": "biting", "blow": "blowing",
+    "cut": "cutting", "decorate": "decorating",
+}
+PLURAL_NOUNS = {"peas"}
+
+
+def prompt_for(word, category):
+    """The question the child hears."""
+    if category == "noun":
+        return f"Where are the {word}?" if word in PLURAL_NOUNS else f"Where is the {word}?"
+    if category == "verb":
+        return f"Which one is {ING_FORMS[word]}?"
+    return f"Which one is {word}?"  # adjectives, and prepositions (awkward for now)
+
+
+def image_path(word, category):
+    """Link to e.g. /image/regular/clean_adjective.png ("ahead of" -> ahead_of_preposition.png)."""
+    return f"/image/{IMAGE_FOLDER}/{word.replace(' ', '_')}_{category}.{IMAGE_EXTENSION}"
+
+
+def image_exists(url):
+    return (IMAGES_DIR / url.removeprefix("/image/")).exists()
+
+
+# One entry per matchup. Numbers: real 1-12, animated 13-24, animated_text 25-36.
+TRIALS = []
+for _version, _matchups in LISTS.items():
+    for _word_a, _word_b, _category in _matchups:
+        TRIALS.append({
+            "id": len(TRIALS) + 1,
+            "version": _version,
+            "category": _category,
+            "words": [_word_a, _word_b],
+        })
+
+
+def all_prompts():
+    """Every sentence that can be spoken (either word of a matchup can be asked for). Used by generate_audio.py."""
+    return sorted({prompt_for(word, trial["category"]) for trial in TRIALS for word in trial["words"]})
+
 
 # One line of JSON per finished session. This is participant data: it is gitignored
 # and deliberately NOT inside the public /image folder.
@@ -110,20 +171,34 @@ def write_sessions(sessions):
 save_lock = threading.Lock()  # one save at a time
 
 
-class Session(BaseModel):
-    session_id: str
-    started_at: str
-    version: str
-    participant_id: str = ""
-    round_trial_ids: list[int] = []  # every question in this round, answered or not
-    results: list[dict]
+def build_round(trial):
+    # Pick which word of the matchup is asked for, and which side it appears on
+    target_word, other_word = random.sample(trial["words"], 2)
+    category = trial["category"]
+    target_image = image_path(target_word, category)
+    distractor_image = image_path(other_word, category)
+    if not (image_exists(target_image) and image_exists(distractor_image)):
+        target_image, distractor_image = PLACEHOLDER_TARGET, PLACEHOLDER_DISTRACTOR
 
+    if random.random() < 0.5:
+        left, right, correct = target_image, distractor_image, "left"
+    else:
+        left, right, correct = distractor_image, target_image, "right"
 
-def load_sessions():
-    if not DATA_FILE.exists():
-        return []
-    with DATA_FILE.open(encoding="utf-8") as file:
-        return [json.loads(line) for line in file if line.strip()]
+    prompt = prompt_for(target_word, category)
+    recording = audio_file(prompt)
+    return {
+        "id": trial["id"],
+        "version": trial["version"],
+        "word": target_word,
+        "category": category,
+        "prompt": prompt,
+        # None until generate_audio.py has made the recording
+        "audio": f"/audio/{recording.name}" if recording.exists() else None,
+        "left": left,
+        "right": right,
+        "correct": correct,
+    }
 
 
 # Records selected type and result (stored in sessions)
@@ -137,34 +212,15 @@ def get_rounds(version: str, ids: str = ""):
     if ids:
         # Resuming: only the questions this child hasn't answered
         wanted = {int(number) for number in ids.split(",") if number.isdigit()}
-        pool = [trial for trial in pool if trial["id"] in wanted]
-        count = len(pool)
+        chosen = [trial for trial in pool if trial["id"] in wanted]
+        random.shuffle(chosen)
     else:
-        # Pick 5 trials in a random order
-        count = min(ROUNDS_PER_TEST, len(pool))
-    chosen = random.sample(pool, count)
+        # One random matchup of each word type, in a random order
+        chosen = [random.choice([trial for trial in pool if trial["category"] == category])
+                  for category in CATEGORIES]
+        random.shuffle(chosen)
 
-    rounds = []
-    for trial in chosen:
-        if random.random() < 0.5:
-            left, right, correct = trial["target"], trial["distractor"], "left"
-        else:
-            left, right, correct = trial["distractor"], trial["target"], "right"
-
-        recording = audio_file(trial["prompt"])
-        rounds.append({
-            "id": trial["id"],
-            "version": trial["version"],
-            "word": trial["word"],
-            "category": trial["category"],
-            "prompt": trial["prompt"],
-            # None until generate_audio.py has made the recording
-            "audio": f"/audio/{recording.name}" if recording.exists() else None,
-            "left": left,
-            "right": right,
-            "correct": correct,
-        })
-    return rounds
+    return [build_round(trial) for trial in chosen]
 
 # What a child has finished in each version. It sends back question numbers and a count, not the answers.
 @app.get("/progress/{participant_id}")

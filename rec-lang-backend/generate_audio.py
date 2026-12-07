@@ -5,7 +5,7 @@ import sys
 import urllib.error
 import urllib.request
 
-from main import TRIALS
+from main import all_prompts
 from tts import AUDIO_DIR, MODEL_ID, VOICE_ID, audio_file
 
 
@@ -25,7 +25,7 @@ def main():
         sys.exit("No key found. Put ELEVENLABS_API_KEY=your-key in rec-lang-backend/.env")
 
     AUDIO_DIR.mkdir(exist_ok=True)
-    for prompt in sorted({trial["prompt"] for trial in TRIALS}):
+    for prompt in all_prompts():
         path = audio_file(prompt)
         if path.exists():
             print(f"Already have: {prompt}")
