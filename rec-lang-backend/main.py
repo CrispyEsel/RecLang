@@ -20,6 +20,9 @@ getting the button that the person presses, comparing it with the word announced
 app = FastAPI()
 IMAGES_DIR = pathlib.Path(__file__).parent / "image"
 app.mount("/image", StaticFiles(directory=IMAGES_DIR), name="images")
+ANIMATIONS_DIR = pathlib.Path(__file__).parent / "animation"
+ANIMATIONS_DIR.mkdir(exist_ok=True)
+app.mount("/animation", StaticFiles(directory=ANIMATIONS_DIR), name="animations")
 AUDIO_DIR.mkdir(exist_ok=True)
 app.mount("/audio", StaticFiles(directory=AUDIO_DIR), name="audio")
 
@@ -41,8 +44,12 @@ VERSIONS = {"real", "animated", "animated_text"}
 # A test is 4 questions: one noun, one verb, one adjective and one preposition, in a random order.
 CATEGORIES = ["noun", "verb", "adjective", "preposition"]
 
-IMAGE_FOLDER = "regular"
-IMAGE_EXTENSION = "jpg"
+# Where each version's pictures live (inside rec-lang-backend)
+IMAGE_FOLDER = {"real": "image/regular", "animated": "animation/regular", "animated_text": "animation/regular"}
+# Tried in this order, so a folder can hold animated .gif files and still pictures
+IMAGE_EXTENSIONS = ["gif", "jpg", "png"]
+# Image files are named <prefix>_<word>_<type>, e.g. img_banana_noun.jpg or animated_carrot_noun.jpg
+IMAGE_PREFIX = {"real": "img", "animated": "animated", "animated_text": "animated_text"}
 # Shown for any image that isn't in the folder yet (and for the animated lists until their images exist)
 PLACEHOLDER_TARGET = "/image/regular/cat.jpg"
 PLACEHOLDER_DISTRACTOR = "/image/regular/dog.jpg"
@@ -61,13 +68,13 @@ LISTS = {
         ("blue", "red", "adjective"),
         ("sad", "happy", "adjective"),
         ("in", "out", "preposition"),
-        ("ahead of", "behind", "preposition"),
+        ("aheadof", "behind", "preposition"),
     ],
     "animated": [
         ("carrot", "cracker", "noun"),
-        ("shirt", "pant", "noun"),
+        ("shirt", "pants", "noun"),
         ("dish", "glass", "noun"),
-        ("bincolors", "microscope", "noun"),
+        ("binoculars", "microscope", "noun"),
         ("jump", "kick", "verb"),
         ("eat", "drink", "verb"),
         ("squeeze", "stretch", "verb"),
@@ -75,7 +82,7 @@ LISTS = {
         ("big", "little", "adjective"),
         ("long", "short", "adjective"),
         ("below", "above", "preposition"),
-        ("toward", "away from", "preposition"),
+        ("toward", "awayfrom", "preposition"),
     ],
     "animated_text": [
         ("peas", "pizza", "noun"),
@@ -113,13 +120,18 @@ def prompt_for(word, category):
     return f"Which one is {word}?"  # adjectives, and prepositions (awkward for now)
 
 
-def image_path(word, category):
-    """Link to e.g. /image/regular/clean_adjective.png ("ahead of" -> ahead_of_preposition.png)."""
-    return f"/image/{IMAGE_FOLDER}/{word.replace(' ', '_')}_{category}.{IMAGE_EXTENSION}"
+def image_path(version, word, category):
+    """Link to e.g. /image/regular/img_clean_adjective.jpg or /animation/regular/animated_big_adjective.gif
+    ("ahead of" -> ahead_of). Uses whichever file type exists; if none does, the .jpg name (which then counts as missing)."""
+    base = f"/{IMAGE_FOLDER[version]}/{IMAGE_PREFIX[version]}_{word.replace(' ', '_')}_{category}"
+    for extension in IMAGE_EXTENSIONS:
+        if image_exists(f"{base}.{extension}"):
+            return f"{base}.{extension}"
+    return f"{base}.jpg"
 
 
 def image_exists(url):
-    return (IMAGES_DIR / url.removeprefix("/image/")).exists()
+    return (pathlib.Path(__file__).parent / url.lstrip("/")).exists()
 
 
 # One entry per matchup. Numbers: real 1-12, animated 13-24, animated_text 25-36.
@@ -175,8 +187,8 @@ def build_round(trial):
     # Pick which word of the matchup is asked for, and which side it appears on
     target_word, other_word = random.sample(trial["words"], 2)
     category = trial["category"]
-    target_image = image_path(target_word, category)
-    distractor_image = image_path(other_word, category)
+    target_image = image_path(trial["version"], target_word, category)
+    distractor_image = image_path(trial["version"], other_word, category)
     if not (image_exists(target_image) and image_exists(distractor_image)):
         target_image, distractor_image = PLACEHOLDER_TARGET, PLACEHOLDER_DISTRACTOR
 
