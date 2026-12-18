@@ -23,6 +23,9 @@ app.mount("/image", StaticFiles(directory=IMAGES_DIR), name="images")
 ANIMATIONS_DIR = pathlib.Path(__file__).parent / "animation"
 ANIMATIONS_DIR.mkdir(exist_ok=True)
 app.mount("/animation", StaticFiles(directory=ANIMATIONS_DIR), name="animations")
+ANIMATED_TEXT_DIR = pathlib.Path(__file__).parent / "animatedtext"
+ANIMATED_TEXT_DIR.mkdir(exist_ok=True)
+app.mount("/animatedtext", StaticFiles(directory=ANIMATED_TEXT_DIR), name="animatedtext")
 AUDIO_DIR.mkdir(exist_ok=True)
 app.mount("/audio", StaticFiles(directory=AUDIO_DIR), name="audio")
 
@@ -45,11 +48,16 @@ VERSIONS = {"real", "animated", "animated_text"}
 CATEGORIES = ["noun", "verb", "adjective", "preposition"]
 
 # Where each version's pictures live (inside rec-lang-backend)
-IMAGE_FOLDER = {"real": "image/regular", "animated": "animation/regular", "animated_text": "animation/regular"}
+# (the first folder that holds the file is used; animatedtext may or may not have a "regular" subfolder)
+IMAGE_FOLDERS = {
+    "real": ["image/regular"],
+    "animated": ["animation/regular"],
+    "animated_text": ["animatedtext/regular", "animatedtext"],
+}
 # Tried in this order, so a folder can hold animated .gif files and still pictures
 IMAGE_EXTENSIONS = ["gif", "jpg", "png"]
 # Image files are named <prefix>_<word>_<type>, e.g. img_banana_noun.jpg or animated_carrot_noun.jpg
-IMAGE_PREFIX = {"real": "img", "animated": "animated", "animated_text": "animated_text"}
+IMAGE_PREFIX = {"real": "img", "animated": "animated", "animated_text": "animatedtext"}
 # Shown for any image that isn't in the folder yet (and for the animated lists until their images exist)
 PLACEHOLDER_TARGET = "/image/regular/cat.jpg"
 PLACEHOLDER_DISTRACTOR = "/image/regular/dog.jpg"
@@ -121,13 +129,15 @@ def prompt_for(word, category):
 
 
 def image_path(version, word, category):
-    """Link to e.g. /image/regular/img_clean_adjective.jpg or /animation/regular/animated_big_adjective.gif
-    ("ahead of" -> ahead_of). Uses whichever file type exists; if none does, the .jpg name (which then counts as missing)."""
-    base = f"/{IMAGE_FOLDER[version]}/{IMAGE_PREFIX[version]}_{word.replace(' ', '_')}_{category}"
-    for extension in IMAGE_EXTENSIONS:
-        if image_exists(f"{base}.{extension}"):
-            return f"{base}.{extension}"
-    return f"{base}.jpg"
+    """Link to e.g. /image/regular/img_clean_adjective.jpg, /animation/regular/animated_big_adjective.gif or
+    /animatedtext/regular/animatedtext_peas_noun.gif ("ahead of" -> ahead_of). Uses whichever folder and file type
+    exists; if none does, the first folder with .jpg (which then counts as missing)."""
+    name = f"{IMAGE_PREFIX[version]}_{word.replace(' ', '_')}_{category}"
+    for folder in IMAGE_FOLDERS[version]:
+        for extension in IMAGE_EXTENSIONS:
+            if image_exists(f"/{folder}/{name}.{extension}"):
+                return f"/{folder}/{name}.{extension}"
+    return f"/{IMAGE_FOLDERS[version][0]}/{name}.jpg"
 
 
 def image_exists(url):
