@@ -2,6 +2,6 @@
 /rec-lang-backend/.venv/
 /rec-lang-backend/data/
 __pycache__/
-
+ 
+# Never commit the ElevenLabs key. The recordings in rec-lang-backend/audio/ ARE committed.
 /rec-lang-backend/.env
-/rec-lang-backend/audio/
