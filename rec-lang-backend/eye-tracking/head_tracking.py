@@ -68,7 +68,7 @@ def get_head_poses(
             math.atan2(
                 (right_eye.y - left_eye.y) * height,
                 (right_eye.x - left_eye.x) * width,
-            )
+            ) # measures the ROLL (head tilt, NOT head rotation)
         )
         head_poses.append((center_x, center_y, tilt_degrees))
 
@@ -125,11 +125,11 @@ def run_camera(model_path: Path, camera_index: int = 0) -> None:
                             (0, 255, 0),
                             1,
                         )
-                    if -6 < tilt_degrees < 6:
+                    if -25 < tilt_degrees < 25:
                         print("Center")
-                    elif tilt_degrees > 6:
+                    elif tilt_degrees > 25:
                         print("Right")
-                    elif tilt_degrees < -6:
+                    elif tilt_degrees < -25:
                         print("Left")
 
                 cv2.imshow("Head position and tilt tracking", frame)
