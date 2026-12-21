@@ -12,6 +12,9 @@ from mediapipe.tasks.python.vision import (
     FaceLandmarkerOptions,
     RunningMode,
 )
+# import pyautogui
+
+# WIDTH, _ = pyautogui.size()
 
 IRIS_CENTER_LANDMARKS = (468, 473)
 
@@ -84,7 +87,8 @@ def run_camera(model_path: Path, camera_index: int = 0) -> None:
                         (irises[0][1] + irises[1][1]) // 2
                     )
                     cv2.circle(frame, nose_point, 2, (255, 0, 0), -1)
-                    
+                # flipping image
+                frame = np.flip(frame, axis=1)
                 cv2.imshow("Iris tracking", frame)
                 if cv2.waitKey(1) & 0xFF == ord("q"):
                     break
