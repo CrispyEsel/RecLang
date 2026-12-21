@@ -46,30 +46,17 @@ def draw_face_mesh(image: cv2.Mat, face_landmarks, connections, color=(255, 255,
         end = points[connection.end]
         cv2.line(image, start, end, color, thickness)
     
-def get_angle_of_head (image: cv2.Mat, landmarker) -> float:
+def get_angle_of_head (results) -> float:
     """
-    Given an image and a face landmarker, return the angle of the head 
+    Given results from a face landmarker, return the angle of the head. Returns None is no angle is detected
     Head rotated left = positive 
     Head rotated right = negative
     """
-    
-    rgb_image = cv2.cvtColor(image, cv2.COLOR_BGR2RGB)
-    mp_image = mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb_image)
-
-    last_timestamp_ms = -1
-    timestamp_ms = max(
-        time.monotonic_ns() // 1_000_000,
-        last_timestamp_ms + 1,
-    )
-    last_timestamp_ms = timestamp_ms
-    
-    results = landmarker.detect_for_video(mp_image, timestamp_ms)
-
-    if len(results.face_landmarks) > 0:
-        face = results.face_landmarks[0]
+    if len(results.face_landmarks) > 0:        
         rotation_matrix = results.facial_transformation_matrixes[0]
         angle_res = np.rad2deg(np.arccos(rotation_matrix[0][2])) - 90
         return angle_res
+    
     return None
 
 if __name__ == '__main__':
@@ -105,8 +92,16 @@ if __name__ == '__main__':
                 FaceLandmarksConnections.FACE_LANDMARKS_CONTOURS,
                 thickness=1,
             )
-            print(f"========================\nROTATION MATRIX: \n{results.facial_transformation_matrixes} \n===================")
-            print(f"ANGLE: {get_angle_of_head(image, landmarker=face_landmarker)}")
+            # print(f"========================\nROTATION MATRIX: \n{results.facial_transformation_matrixes} \n===================")
+            angle = get_angle_of_head(results)
+            if angle:
+                if (-15 < angle < 15):
+                    print("Center")
+                elif angle < -15:
+                    print("Right")
+                elif angle > 15:
+                    print("Left")
+            
         cv2.imshow("MediaPipe Face Mesh", image)
         if cv2.waitKey(1) & 0xFF == 27:
             break
